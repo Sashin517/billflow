@@ -47,8 +47,8 @@ const emptyDefaults: ProfileFormValues = {
   email: "",
   website: "",
   taxNumber: "",
-  taxes: [{ name: "VAT", value: "18", isPercentage: true }],
-  charges: [{ name: "Service Charge", value: "2000.00", isPercentage: false }],
+  taxes: [{ name: "", value: "", isPercentage: false }],
+  charges: [{ name: "", value: "", isPercentage: false }],
 };
 
 export default function BusinessProfileForm({
@@ -74,10 +74,10 @@ export default function BusinessProfileForm({
     taxNumber: initialData?.taxNumber ?? "",
     taxes: initialData?.taxes?.length
       ? initialData.taxes
-      : [{ name: "VAT", value: "18", isPercentage: true }],
+      : [{ name: "", value: "", isPercentage: false }],
     charges: initialData?.charges?.length
       ? initialData.charges
-      : [{ name: "Service Charge", value: "2000.00", isPercentage: false }],
+      : [{ name: "", value: "", isPercentage: false }],
   });
 
   const form = useForm<ProfileFormValues>({
@@ -104,15 +104,35 @@ export default function BusinessProfileForm({
 
   function onSubmit(data: ProfileFormValues) {
     startTransition(async () => {
-      const result = await saveBusinessProfile(data);
+      const cleanedData: ProfileFormValues = {
+        ...data,
+        taxes: (data.taxes || []).filter(
+          (t) => t.name.trim() !== "" || String(t.value).trim() !== ""
+        ),
+        charges: (data.charges || []).filter(
+          (c) => c.name.trim() !== "" || String(c.value).trim() !== ""
+        ),
+      };
+
+      const result = await saveBusinessProfile(cleanedData);
 
       if (!result.success) {
         toast.error(result.error || "Failed to save business profile.");
         return;
       }
 
-      setSavedSnapshot(data);
-      form.reset(data);
+      const nextSnapshot: ProfileFormValues = {
+        ...cleanedData,
+        taxes: cleanedData.taxes.length
+          ? cleanedData.taxes
+          : [{ name: "", value: "", isPercentage: false }],
+        charges: cleanedData.charges.length
+          ? cleanedData.charges
+          : [{ name: "", value: "", isPercentage: false }],
+      };
+
+      setSavedSnapshot(nextSnapshot);
+      form.reset(nextSnapshot);
       setIsEditing(false);
       toast.success("Business profile saved successfully.");
     });
@@ -356,7 +376,7 @@ export default function BusinessProfileForm({
                 <div className="flex flex-col gap-3">
                   <button
                     type="button"
-                    onClick={() => appendTax({ name: "", value: "", isPercentage: true })}
+                    onClick={() => appendTax({ name: "", value: "", isPercentage: false })}
                     className="flex items-center text-primary hover:text-primary-hover text-sm font-medium w-fit"
                   >
                     <Plus className="w-4 h-4 mr-2" /> Add Another Tax
