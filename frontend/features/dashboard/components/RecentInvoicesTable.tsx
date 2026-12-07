@@ -56,7 +56,7 @@ export default function RecentInvoicesTable({
 
   return (
     <div className="bg-card border border-border rounded-2xl overflow-hidden">
-      {/* Header Row: Title on Left, Search + Filter on Right */}
+      {/* Header Row - Title on Left, Search + Filter on Right */}
       <div className="px-6 py-5 border-b border-border/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <h3 className="text-base font-medium text-foreground">
           Recent Invoices
@@ -111,7 +111,7 @@ export default function RecentInvoicesTable({
         </div>
       </div>
 
-      {/* DataTable (Pagination built in, 9 rows per page) */}
+      {/* DataTable*/}
       <DataTable columns={recentInvoicesColumns} data={filteredInvoices} />
     </div>
   );

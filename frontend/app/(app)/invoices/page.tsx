@@ -22,9 +22,7 @@ export default async function InvoicesPage() {
   const clients: InvoiceClientOption[] = rawClients.map((client) => ({
     id: client.id,
     company: client.company_name,
-    contactName:
-      [client.contact_person, client.position].filter(Boolean).join(", ") ||
-      "—",
+    contactName: client?.contact_person || "—",
     email: client.email || "—",
     phone: client.contact_number || "—",
     billingAddress:

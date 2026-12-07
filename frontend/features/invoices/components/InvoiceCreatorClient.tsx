@@ -12,13 +12,15 @@ import {
 import { toast } from "sonner";
 import { useState, useRef } from "react";
 import { useForm, FormProvider } from "react-hook-form";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Download, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import html2canvas from "html2canvas-pro";
-import { jsPDF } from "jspdf";
 
 import InvoiceForm from "@/features/invoices/components/InvoiceForm";
-import InvoicePreview from "@/features/invoices/components/InvoicePreview";
+import InvoicePreview, {
+  downloadInvoicePdf,
+  paginateInvoiceData,
+  type InvoicePreviewData,
+} from "@/features/invoices/components/InvoicePreview";
 import {
   type ProfileOut,
   type TaxOrChargeOut,
@@ -55,6 +57,7 @@ export default function InvoiceCreatorClient({
 }: InvoiceCreatorClientProps) {
   const isEditMode = Boolean(initialInvoice);
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
   const documentRef = useRef<HTMLDivElement>(null);
 
   const today = new Date().toLocaleDateString("en-CA", {
@@ -65,7 +68,6 @@ export default function InvoiceCreatorClient({
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Map existing invoice data into form default values when in Edit mode
   const initialClientCompany = initialInvoice
     ? clients.find((c) => c.id === initialInvoice.client_id)?.company || ""
     : "";
@@ -219,43 +221,103 @@ export default function InvoiceCreatorClient({
     })();
   };
 
+  // Build normalized preview data from live form values
+  const watched = methods.watch();
+  const watchedClient = clients.find((c) => c.company === watched.client);
+  const watchedItems = (watched.items || []).map((item: any) => {
+    const qty = parseFloat(item.qty) || 0;
+    const rate = parseFloat(item.rate) || 0;
+    return {
+      name: item.name || "",
+      qty: item.qty || "0",
+      rate: item.rate || "0",
+      amount: qty * rate,
+    };
+  });
+
+  const liveSubtotal = watchedItems.reduce((sum, i) => sum + i.amount, 0);
+  const calcRule = (rule: TaxOrChargeOut) => {
+    const val = Number(rule.value) || 0;
+    return rule.value_type === "percentage" ? (liveSubtotal * val) / 100 : val;
+  };
+
+  const liveTaxes = taxes
+    .filter((t) => (watched.selectedTaxIds || []).includes(t.id))
+    .map((t) => ({
+      name: t.name,
+      label: t.value_type === "percentage" ? `${t.value}%` : "Fixed",
+      amount: calcRule(t),
+    }));
+
+  const liveCharges = charges
+    .filter((c) => (watched.selectedChargeIds || []).includes(c.id))
+    .map((c) => ({
+      name: c.name,
+      label: c.value_type === "percentage" ? `${c.value}%` : "Fixed",
+      amount: calcRule(c),
+    }));
+
+  const livePreviewData: InvoicePreviewData = {
+    invoiceId: watched.invoiceId || "",
+    invoiceDate: watched.invoiceDate || "",
+    dueDate: watched.dueDate || "",
+    clientCompany: watched.client || "",
+    contactPerson:
+      watchedClient && watchedClient.contactName !== "—"
+        ? watchedClient.contactName
+        : "",
+    billingAddress:
+      watchedClient?.billingAddress && watchedClient.billingAddress !== "—"
+        ? watchedClient.billingAddress
+        : "",
+    items: watchedItems,
+    subtotal: liveSubtotal,
+    taxes: liveTaxes,
+    charges: liveCharges,
+    grandTotal:
+      liveSubtotal +
+      liveTaxes.reduce((s, t) => s + t.amount, 0) +
+      liveCharges.reduce((s, c) => s + c.amount, 0),
+  };
+
+  const totalPages = paginateInvoiceData(livePreviewData).length;
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+
   const printInvoice = async () => {
-    const element = documentRef.current;
-    if (!element) return;
-
     try {
-      const originalWidth = element.style.width;
-      const originalMaxWidth = element.style.maxWidth;
-      element.style.width = "800px";
-      element.style.maxWidth = "800px";
-
-      const canvas = await html2canvas(element, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: "#ffffff",
-        windowWidth: 800,
-      });
-
-      element.style.width = originalWidth;
-      element.style.maxWidth = originalMaxWidth;
-
-      const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: "a4",
-      });
-
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-
-      pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
-      const fileName = methods.getValues("invoiceId") || "invoice";
-      pdf.save(`${fileName}.pdf`);
+      await downloadInvoicePdf(
+        documentRef.current,
+        methods.getValues("invoiceId") || "invoice"
+      );
     } catch (error) {
       console.error("Error generating PDF:", error);
+      toast.error("Failed to generate PDF.");
     }
   };
+
+  const PageControls = () => (
+    <div className="flex items-center gap-3 text-sm text-foreground">
+      <button
+        type="button"
+        disabled={safePage <= 1}
+        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+        className="hover:bg-popover p-1 border border-border rounded-full bg-card disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+      >
+        <ChevronLeft className="w-4 h-4" />
+      </button>
+      <span>
+        {safePage}/{totalPages}
+      </span>
+      <button
+        type="button"
+        disabled={safePage >= totalPages}
+        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+        className="hover:bg-popover p-1 border border-border rounded-full bg-card disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+      >
+        <ChevronRight className="w-4 h-4" />
+      </button>
+    </div>
+  );
 
   return (
     <FormProvider {...methods}>
@@ -303,48 +365,30 @@ export default function InvoiceCreatorClient({
           <div className="flex items-center justify-between mb-6 h-11">
             <h2 className="text-xl font-medium text-foreground">
               {isCollapsed
-                ? `Preview Invoice: ${methods.watch("invoiceId") || "Draft"}`
+                ? `Preview Invoice: ${watched.invoiceId || "Draft"}`
                 : "Live Preview"}
             </h2>
-            {isCollapsed && (
-              <div className="flex items-center gap-3 text-sm text-foreground">
-                <button className="hover:bg-popover p-1 border border-border rounded-full bg-card">
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span>2/5</span>
-                <button className="hover:bg-popover p-1 border border-border rounded-full bg-card">
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+            {isCollapsed && <PageControls />}
             <Button
               className="bg-primary rounded-full px-6 h-11 hover:bg-primary-hover text-primary-foreground font-medium"
               onClick={printInvoice}
             >
+              <Download className="w-4 h-4" />
               Download PDF
             </Button>
           </div>
 
           <InvoicePreview
             previewRef={documentRef}
+            data={livePreviewData}
             profile={profile}
-            clients={clients}
             logoUrl={logoUrl}
             themeColor={themeColor}
-            taxes={taxes}
-            charges={charges}
+            currentPage={safePage}
           />
 
           <div className="flex items-center w-full justify-center my-6 h-11">
-            <div className="flex items-center gap-3 text-sm text-foreground">
-              <button className="hover:bg-popover p-1 border border-border rounded-full bg-card">
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span>2/5</span>
-              <button className="hover:bg-popover p-1 border border-border rounded-full bg-card">
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+            <PageControls />
           </div>
         </div>
       </div>

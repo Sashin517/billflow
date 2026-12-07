@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ColumnDef } from "@tanstack/react-table";
@@ -13,10 +13,10 @@ import {
   Trash2,
   X,
   Download,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
-import html2canvas from "html2canvas-pro";
-import { jsPDF } from "jspdf";
 
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,11 @@ import {
 } from "@/components/ui/dialog";
 import DataTable from "@/components/shared/DataTable";
 import ConfirmDialog from "@/components/shared/ConfirmDialog";
-import InvoiceStaticPreview from "@/features/invoices/components/InvoiceStaticPreview";
+import InvoicePreview, {
+  downloadInvoicePdf,
+  paginateInvoiceData,
+  type InvoicePreviewData,
+} from "@/features/invoices/components/InvoicePreview";
 import {
   deleteInvoice,
   updateInvoiceStatus,
@@ -81,21 +85,63 @@ export default function InvoicesTable({
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState<"All" | InvoiceStatus>("All");
 
+  useEffect(() => {
+    setSearchQuery(searchParams.get("search") || "");
+  }, [searchParams]);
+
   // Side preview (row click) & Full preview (eye icon)
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceOut | null>(null);
+  const [sidePage, setSidePage] = useState(1);
+
   const [fullPreviewInvoice, setFullPreviewInvoice] = useState<InvoiceOut | null>(null);
+  const [fullPage, setFullPage] = useState(1);
 
   // Delete dialog & server action transitions
   const [deleteTarget, setDeleteTarget] = useState<InvoiceOut | null>(null);
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
   const [isPending, startTransition] = useTransition();
 
+  const sidePreviewRef = useRef<HTMLDivElement>(null);
   const fullPreviewRef = useRef<HTMLDivElement>(null);
 
   const clientMap = useMemo(
     () => new Map(clients.map((c) => [c.id, c])),
     [clients]
   );
+
+  const mapInvoiceToPreviewData = (inv: InvoiceOut): InvoicePreviewData => {
+    const client = clientMap.get(inv.client_id);
+    return {
+      invoiceId: inv.invoice_no,
+      invoiceDate: inv.issue_date,
+      dueDate: inv.due_date || "",
+      clientCompany: client?.company || "Unknown Client",
+      contactPerson:
+        client && client.contactName !== "—" ? client.contactName : "",
+      billingAddress:
+      client?.billingAddress && client.billingAddress !== "—"
+        ? client.billingAddress
+        : "",
+      items: (inv.items || []).map((item) => ({
+        name: item.item || "",
+        qty: item.quantity,
+        rate: item.rate,
+        amount: Number(item.amount) || 0,
+      })),
+      subtotal: Number(inv.subtotal) || 0,
+      taxes: (inv.applied_taxes || []).map((t) => ({
+        name: t.name,
+        label: t.type === "percentage" ? `${t.value}%` : "Fixed",
+        amount: Number(t.amount) || 0,
+      })),
+      charges: (inv.applied_charges || []).map((c) => ({
+        name: c.name,
+        label: c.type === "percentage" ? `${c.value}%` : "Fixed",
+        amount: Number(c.amount) || 0,
+      })),
+      grandTotal: Number(inv.grand_total) || 0,
+    };
+  };
 
   const filteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -148,41 +194,31 @@ export default function InvoicesTable({
     });
   };
 
-  const handleDownloadPdf = async (invoiceNo: string) => {
-    const element = fullPreviewRef.current;
-    if (!element) return;
-
+  const handleDownloadPdf = async (
+    ref: React.RefObject<HTMLDivElement | null>,
+    invoiceNo: string
+  ) => {
     try {
-      const originalWidth = element.style.width;
-      const originalMaxWidth = element.style.maxWidth;
-      element.style.width = "800px";
-      element.style.maxWidth = "800px";
-
-      const canvas = await html2canvas(element, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: "#ffffff",
-        windowWidth: 800,
-      });
-
-      element.style.width = originalWidth;
-      element.style.maxWidth = originalMaxWidth;
-
-      const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: "a4",
-      });
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-      pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
-      pdf.save(`${invoiceNo || "invoice"}.pdf`);
+      await downloadInvoicePdf(ref.current, invoiceNo);
     } catch (error) {
       console.error("Error generating PDF:", error);
       toast.error("Failed to generate PDF.");
     }
   };
+
+  const sidePreviewData = selectedInvoice
+    ? mapInvoiceToPreviewData(selectedInvoice)
+    : null;
+  const sideTotalPages = sidePreviewData
+    ? paginateInvoiceData(sidePreviewData).length
+    : 1;
+
+  const fullPreviewData = fullPreviewInvoice
+    ? mapInvoiceToPreviewData(fullPreviewInvoice)
+    : null;
+  const fullTotalPages = fullPreviewData
+    ? paginateInvoiceData(fullPreviewData).length
+    : 1;
 
   const columns: ColumnDef<InvoiceOut>[] = [
     {
@@ -200,9 +236,16 @@ export default function InvoicesTable({
       cell: ({ row }) => {
         const client = clientMap.get(row.original.client_id);
         return (
-          <span className="font-medium text-foreground">
-            {client?.company || "Unknown Client"}
-          </span>
+          <div>
+            <span className="font-semibold text-foreground">
+              {client?.company || "Unknown Client"}
+            </span>
+            {client?.contactName && client.contactName !== "—" && (
+              <span className="text-muted-foreground">
+                , {client.contactName}
+              </span>
+            )}
+          </div>
         );
       },
     },
@@ -211,6 +254,15 @@ export default function InvoicesTable({
       header: "Issue Date",
       cell: ({ row }) => (
         <span className="text-muted-foreground">{row.original.issue_date}</span>
+      ),
+    },
+    {
+      accessorKey: "due_date",
+      header: "Due Date",
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {row.original.due_date || "—"}
+        </span>
       ),
     },
     {
@@ -269,7 +321,10 @@ export default function InvoicesTable({
             <button
               type="button"
               title="Full Preview"
-              onClick={() => setFullPreviewInvoice(inv)}
+              onClick={() => {
+                setFullPreviewInvoice(inv);
+                setFullPage(1);
+              }}
               className="text-primary hover:text-primary-hover transition-colors cursor-pointer"
             >
               <ScanEye className="w-4 h-4" />
@@ -406,27 +461,34 @@ export default function InvoicesTable({
             <DataTable
               columns={columns}
               data={filteredInvoices}
-              onRowClick={(inv) => setSelectedInvoice(inv)}
+              onRowClick={(inv) => {
+                setSelectedInvoice(inv);
+                setSidePage(1);
+              }}
               isRowSelected={(inv) => selectedInvoice?.id === inv.id}
             />
           </div>
         </div>
 
         {/* RIGHT: Split Side Preview (Opens on Row Click) */}
-        {selectedInvoice && (
-          <div className="w-full xl:w-[46%] flex flex-col gap-4 bg-card/40 border border-border rounded-2xl p-6">
+        {selectedInvoice && sidePreviewData && (
+          <div className="w-full xl:w-[46%] flex flex-col gap-4 bg-transparent border-l border-border p-6">
             <div className="flex items-center justify-between gap-4">
               <h2 className="text-lg font-medium text-foreground truncate">
-                Preview Invoice: {selectedInvoice.invoice_no}
+                Invoice Preview - {selectedInvoice.invoice_no}
               </h2>
 
               <div className="flex items-center gap-3 shrink-0">
-                <Link href={`/invoices/${selectedInvoice.id}/edit`}>
-                  <Button className="bg-primary hover:bg-primary-hover text-primary-foreground rounded-full px-5 h-10 text-sm font-medium gap-2">
-                    <Pencil className="w-4 h-4" />
-                    Edit Invoice
-                  </Button>
-                </Link>
+                <Button
+                  type="button"
+                  onClick={() =>
+                    handleDownloadPdf(sidePreviewRef, selectedInvoice.invoice_no)
+                  }
+                  className="bg-primary hover:bg-primary-hover text-primary-foreground rounded-full px-6 h-11 text-sm font-medium gap-2"
+                >
+                  <Download className="w-4 h-4" />
+                  Download PDF
+                </Button>
 
                 <button
                   type="button"
@@ -439,13 +501,38 @@ export default function InvoicesTable({
             </div>
 
             <div className="overflow-y-auto max-h-[75vh] no-scrollbar rounded-lg">
-              <InvoiceStaticPreview
-                invoice={selectedInvoice}
-                client={clientMap.get(selectedInvoice.client_id)}
+              <InvoicePreview
+                previewRef={sidePreviewRef}
+                data={sidePreviewData}
                 profile={profile}
                 logoUrl={logoUrl}
                 themeColor={themeColor}
+                currentPage={sidePage}
               />
+            </div>
+
+            <div className="flex items-center justify-center gap-3 text-sm text-foreground pt-1">
+              <button
+                type="button"
+                disabled={sidePage <= 1}
+                onClick={() => setSidePage((p) => Math.max(1, p - 1))}
+                className="hover:bg-popover p-1 border border-border rounded-full bg-card disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span>
+                {sidePage}/{sideTotalPages}
+              </span>
+              <button
+                type="button"
+                disabled={sidePage >= sideTotalPages}
+                onClick={() =>
+                  setSidePage((p) => Math.min(sideTotalPages, p + 1))
+                }
+                className="hover:bg-popover p-1 border border-border rounded-full bg-card disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
         )}
@@ -461,7 +548,7 @@ export default function InvoicesTable({
         <DialogContent className="sm:max-w-[900px] max-h-[92vh] bg-[#161615] border-border p-0 overflow-hidden flex flex-col">
           <DialogHeader className="px-6 py-4 border-b border-border/50 flex flex-row items-center justify-between">
             <DialogTitle className="text-lg font-medium text-foreground">
-              Invoice Preview: {fullPreviewInvoice?.invoice_no}
+              Invoice Preview - {fullPreviewInvoice?.invoice_no}
             </DialogTitle>
 
             {fullPreviewInvoice && (
@@ -469,7 +556,12 @@ export default function InvoicesTable({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => handleDownloadPdf(fullPreviewInvoice.invoice_no)}
+                  onClick={() =>
+                    handleDownloadPdf(
+                      fullPreviewRef,
+                      fullPreviewInvoice.invoice_no
+                    )
+                  }
                   className="rounded-full h-9 px-4 border-border text-foreground hover:bg-secondary gap-2"
                 >
                   <Download className="w-4 h-4" />
@@ -486,15 +578,41 @@ export default function InvoicesTable({
           </DialogHeader>
 
           <div className="p-6 overflow-y-auto flex-1 bg-black/40">
-            {fullPreviewInvoice && (
-              <InvoiceStaticPreview
-                previewRef={fullPreviewRef}
-                invoice={fullPreviewInvoice}
-                client={clientMap.get(fullPreviewInvoice.client_id)}
-                profile={profile}
-                logoUrl={logoUrl}
-                themeColor={themeColor}
-              />
+            {fullPreviewInvoice && fullPreviewData && (
+              <>
+                <InvoicePreview
+                  previewRef={fullPreviewRef}
+                  data={fullPreviewData}
+                  profile={profile}
+                  logoUrl={logoUrl}
+                  themeColor={themeColor}
+                  currentPage={fullPage}
+                />
+
+                <div className="flex items-center justify-center gap-3 text-sm text-foreground mt-6">
+                  <button
+                    type="button"
+                    disabled={fullPage <= 1}
+                    onClick={() => setFullPage((p) => Math.max(1, p - 1))}
+                    className="hover:bg-popover p-1 border border-border rounded-full bg-card disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span>
+                    {fullPage}/{fullTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={fullPage >= fullTotalPages}
+                    onClick={() =>
+                      setFullPage((p) => Math.min(fullTotalPages, p + 1))
+                    }
+                    className="hover:bg-popover p-1 border border-border rounded-full bg-card disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </>
             )}
           </div>
         </DialogContent>
