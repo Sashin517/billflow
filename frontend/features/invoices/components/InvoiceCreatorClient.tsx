@@ -19,6 +19,7 @@ import InvoiceForm from "@/features/invoices/components/InvoiceForm";
 import InvoicePreview, {
   downloadInvoicePdf,
   paginateInvoiceData,
+  buildInvoiceFileName,
   type InvoicePreviewData,
 } from "@/features/invoices/components/InvoicePreview";
 import {
@@ -285,10 +286,11 @@ export default function InvoiceCreatorClient({
 
   const printInvoice = async () => {
     try {
-      await downloadInvoicePdf(
-        documentRef.current,
-        methods.getValues("invoiceId") || "invoice"
+      const fileName = buildInvoiceFileName(
+        watched.client, // swap to profile?.business_name if you prefer your own business name
+        watched.invoiceId
       );
+      await downloadInvoicePdf(documentRef.current, fileName);
     } catch (error) {
       console.error("Error generating PDF:", error);
       toast.error("Failed to generate PDF.");

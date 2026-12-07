@@ -36,6 +36,7 @@ import ConfirmDialog from "@/components/shared/ConfirmDialog";
 import InvoicePreview, {
   downloadInvoicePdf,
   paginateInvoiceData,
+  buildInvoiceFileName,
   type InvoicePreviewData,
 } from "@/features/invoices/components/InvoicePreview";
 import {
@@ -196,10 +197,15 @@ export default function InvoicesTable({
 
   const handleDownloadPdf = async (
     ref: React.RefObject<HTMLDivElement | null>,
-    invoiceNo: string
+    invoice: InvoiceOut
   ) => {
     try {
-      await downloadInvoicePdf(ref.current, invoiceNo);
+      const client = clientMap.get(invoice.client_id);
+      const fileName = buildInvoiceFileName(
+        client?.company,
+        invoice.invoice_no
+      );
+      await downloadInvoicePdf(ref.current, fileName);
     } catch (error) {
       console.error("Error generating PDF:", error);
       toast.error("Failed to generate PDF.");
@@ -470,7 +476,7 @@ export default function InvoicesTable({
           </div>
         </div>
 
-        {/* RIGHT: Split Side Preview (Opens on Row Click) */}
+        {/* RIGHT: Split Side Preview */}
         {selectedInvoice && sidePreviewData && (
           <div className="w-full xl:w-[46%] flex flex-col gap-4 bg-transparent border-l border-border p-6">
             <div className="flex items-center justify-between gap-4">
@@ -481,9 +487,7 @@ export default function InvoicesTable({
               <div className="flex items-center gap-3 shrink-0">
                 <Button
                   type="button"
-                  onClick={() =>
-                    handleDownloadPdf(sidePreviewRef, selectedInvoice.invoice_no)
-                  }
+                  onClick={() => handleDownloadPdf(sidePreviewRef, selectedInvoice)}
                   className="bg-primary hover:bg-primary-hover text-primary-foreground rounded-full px-6 h-11 text-sm font-medium gap-2"
                 >
                   <Download className="w-4 h-4" />
@@ -556,12 +560,7 @@ export default function InvoicesTable({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() =>
-                    handleDownloadPdf(
-                      fullPreviewRef,
-                      fullPreviewInvoice.invoice_no
-                    )
-                  }
+                  onClick={() => handleDownloadPdf(fullPreviewRef, fullPreviewInvoice)}
                   className="rounded-full h-9 px-4 border-border text-foreground hover:bg-secondary gap-2"
                 >
                   <Download className="w-4 h-4" />

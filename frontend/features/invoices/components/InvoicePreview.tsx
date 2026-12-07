@@ -53,6 +53,23 @@ const formatRs = (amount: number) =>
     maximumFractionDigits: 2,
   })}`;
 
+  export function buildInvoiceFileName(
+  companyName?: string | null,
+  invoiceId?: string | null
+): string {
+  const sanitize = (str: string) =>
+    str
+      .trim()
+      .replace(/[<>:"/\\|?*]+/g, "")
+      .replace(/\s+/g, "_");
+
+  const company = companyName ? sanitize(companyName) : "";
+  const id = invoiceId ? sanitize(invoiceId) : "";
+
+  const parts = [company, "Invoice", id].filter(Boolean);
+  return parts.join("_") || "Invoice";
+}
+
 /**
  * Deterministically slices invoice items into A4-sized pages.
  */
